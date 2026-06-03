@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# notes — thin CLI over graphmem's HTTP API.
+# Designed to be dropped into a pi Skill (see pi-integration/SKILL.md).
+set -euo pipefail
+
+GRAPHMEM_URL="${GRAPHMEM_URL:-http://127.0.0.1:9622}"
+
+need() { command -v "$1" >/dev/null 2>&1 || { echo "missing dependency: $1" >&2; exit 127; }; }
+need curl
+need jq
+
+usage() {
+  cat <<EOF
+notes — query/ingest local graph memory (graphmem)
+
+USAGE
+  notes query [-m mix|hybrid|local|global|naive] [-k top_k] "<question>"
+  notes ingest <file>                    # ingest a file
+  notes ingest -                         # ingest text from stdin
+  notes ingest --id <doc_id> <file>      # ingest with explicit doc id
+  notes health                           # server health
+  notes help
+
+ENV
+  GRAPHMEM_URL   default: http://127.0.0.1:9622
+
+EXAMPLES
+  notes query "What did I decide about the auth refactor?"
+  notes query -m local "What's the role of bge-m3?"
+  cat decision.md | notes ingest -
+  notes ingest ~/notes/architecture.md
+EOF
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  query)
+    mode="mix"
+    top_k=60
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -m|--mode) mode="${2:?mode value required}"; shift 2 ;;
+        -k|--top-k) top_k="${2:?top_k value required}"; shift 2 ;;
+        --) shift; break ;;
+        -*) echo "unknown flag: $1" >&2; exit 2 ;;
+        *) break ;;
+      esac
+    done
+    q="$*"
+    if [[ -z "$q" ]]; then
+      echo "usage: notes query [-m mode] [-k top_k] <question>" >&2; exit 2
+    fi
+    payload=$(jq -nc \
+      --arg q "$q" --arg m "$mode" --argjson k "$top_k" \
+      '{query:$q, mode:$m, top_k:$k}')
+    resp=$(curl -sf -X POST "$GRAPHMEM_URL/query" \
+      -H 'Content-Type: application/json' \
+      -d "$payload") || { echo "request failed" >&2; exit 1; }
+    echo "$resp" | jq -r '.answer'
+    ;;
+
+  ingest)
+    doc_id=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --id) doc_id="${2:?doc id required}"; shift 2 ;;
+        --) shift; break ;;
+        -*) echo "unknown flag: $1" >&2; exit 2 ;;
+        *) break ;;
+      esac
+    done
+    src="${1:-}"
+    if [[ -z "$src" || "$src" == "-" ]]; then
+      text="$(cat)"
+      file_path=""
+    else
+      if [[ ! -f "$src" ]]; then echo "not a file: $src" >&2; exit 2; fi
+      text="$(cat "$src")"
+      file_path="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
+    fi
+    if [[ -z "$text" ]]; then echo "no text to ingest" >&2; exit 2; fi
+    payload=$(jq -nc \
+      --arg t "$text" --arg p "$file_path" --arg i "$doc_id" \
+      '{text:$t}
+       + (if $p != "" then {file_path:$p} else {} end)
+       + (if $i != "" then {doc_id:$i} else {} end)')
+    curl -sf -X POST "$GRAPHMEM_URL/ingest" \
+      -H 'Content-Type: application/json' \
+      -d "$payload" | jq
+    ;;
+
+  health|status)
+    curl -sf "$GRAPHMEM_URL/health" | jq
+    ;;
+
+  help|-h|--help)
+    usage
+    ;;
+
+  *)
+    echo "unknown command: $cmd" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
