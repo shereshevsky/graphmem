@@ -24,9 +24,9 @@ Total moving parts: one Python process, one Ollama process, two small files drop
                │ HTTP localhost:9622
 ┌──────────────┴─────────────────────────┐
 │  graphmem (FastAPI)                    │
-│   ├─ /query   (mix|hybrid|local|...)  │
-│   ├─ /ingest  (text|file)             │
-│   └─ /health                          │
+│   ├─ /query   (mix|hybrid|local|...)   │
+│   ├─ /ingest  (text|file)              │
+│   └─ /health                           │
 │  LightRAG (NetworkX + NanoVectorDB)    │
 └──────────────┬─────────────────────────┘
                │ HTTP localhost:11434
